@@ -1,6 +1,6 @@
 # Offline known-answer tests on Linux (GNU tools) and macOS (BSD tools).
-# Ubuntu's OpenSSL is older than 3.5, so the probe_tls replay is reported as SKIPPED there;
-# the macOS job installs a current OpenSSL and runs it.
+# The probe_tls replay needs OpenSSL >= 3.5: ubuntu-latest (26.04) ships it; the macOS job installs it.
+# On a runner with an older OpenSSL the replay is reported as SKIPPED, never as a pass.
 name: kat
 on:
   push:
