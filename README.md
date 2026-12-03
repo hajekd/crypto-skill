@@ -20,7 +20,7 @@ support desk can act on it.
 ## Install
 
 ```bash
-git clone <this repository> ~/.claude/skills/crypto
+git clone https://github.com/hajekd/crypto-skill.git ~/.claude/skills/crypto
 ```
 
 Then ask your agent "/crypto https://example.com" or "/crypto ." in a project. Without Claude Code,
