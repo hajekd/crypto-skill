@@ -45,8 +45,8 @@ Rules that make this skill trustworthy:
 Run from anywhere; `S=<the directory containing this SKILL.md>/scripts` (e.g.
 `~/.claude/skills/crypto/scripts`), `P=<project dir>`.
 
-1. **Code inventory** — `python3 -I $S/scan_code.py "$P" > /tmp/…/scan.txt` (write to the session
-   scratchpad, then Read it). Tests are skipped by default (fixtures generate keys on purpose);
+1. **Code inventory** — `W=$(mktemp -d)` (a private 0700 directory, or the session scratchpad), then
+   `python3 -I $S/scan_code.py "$P" > "$W/scan.txt"` and Read it — never a shared, world-readable path. Tests are skipped by default (fixtures generate keys on purpose);
    add `--include-tests` only if asked. Read every category; open the cited lines that matter
    (OWN-ASYM-KEY, PKI-MATERIAL, CERT-VERIFY-OFF, TLS-CONFIG, EXTERNAL-CLIENT, PLAINTEXT-HTTP).
    The classical code-hygiene categories (HARDCODED-SECRET, WEAK-RANDOM, PASSWORD-FAST-HASH,
@@ -55,8 +55,8 @@ Run from anywhere; `S=<the directory containing this SKILL.md>/scripts` (e.g.
    (reference.md §6: context hits are lines to open). HARDCODED-SECRET never shows the value; do not
    open the file to read it either — name the variable and file, and say "rotate".
 2. **What the project's clients really negotiate** — for each interpreter the project uses:
-   `"$P/.venv/bin/python" -I $S/client_kex.py` (or `uv run python -I …`, or the system python the
-   project runs under). This also measures every curl binary — relevant when step 1 found
+   `"$P/.venv/bin/python" -I $S/client_kex.py` (or `uv run --no-sync python -I …` — never let a probe
+   install or build the project's dependencies — or the system python the project runs under). This also measures every curl binary — relevant when step 1 found
    EXTERNAL-CLIENT curl. For a Node/Go/Swift client, say which runtime and check its PQ default in
    reference.md §5; measure if a quick script can hit `https://www.cloudflare.com/cdn-cgi/trace`.
 3. **Every external host in the code** — take the "EXTERNAL HTTPS HOSTS" list from step 1 (a
@@ -69,7 +69,9 @@ Run from anywhere; `S=<the directory containing this SKILL.md>/scripts` (e.g.
 4. **SSH** — targets from `.env` (`HOSTS FROM .env`), deploy scripts (`ssh`, `rsync`, `scp`, `git@`)
    and `git remote -v` (ssh remotes): `$S/probe_ssh.sh <target> …`. Always also probe one generic
    host (`github.com`) — it reveals a machine-wide client preference for classical KEX. The probe
-   logs in as user `probe` unless a `user@` is given, and sends no credentials.
+   logs in as user `probe` unless a `user@` is given, and sends no credentials. As in step 3, ask
+   first before probing a host that looks internal or belongs to someone else: a login attempt can
+   trip intrusion detection. `INCOMPLETE` = one of the two probes kept failing — rerun, never guess.
 5. **Deployed side** — if the project runs on another machine (server, Cloud Run, a device), say
    which parts were measured from here and which were not (that machine's OpenSSL/OpenSSH, the
    edge→origin leg, an iOS app's OS floor). Measure over SSH only with a read-only command
@@ -91,7 +93,8 @@ Run from anywhere; `S=<the directory containing this SKILL.md>/scripts` (e.g.
   are retried (three attempts); a persistent failure stays UNREACHABLE — rerun later rather than guess.
   Optionally `curl -sI https://host` (any curl) for HSTS / redirect from http.
 - SSH host: `$S/probe_ssh.sh [user@]host[:port]` → `CLIENT_FIRST`, `SERVER_PQ`, `NEGOTIATED`,
-  `VERDICT` (PQ | FIXABLE-CLIENT | CLASSICAL-SERVER | UNREACHABLE). Sends no credentials.
+  `VERDICT` (PQ | FIXABLE-CLIENT | CLASSICAL-SERVER | INCOMPLETE | UNREACHABLE). Sends no credentials.
+- A `CERT_VERIFY` other than `0 (ok)` makes the row ⛔ BROKEN NOW even when VERDICT is PQ.
 - Explain what the verdict means for THIS host: what travels over it (login? API key? public
   page?), who can fix it, and whether a classical problem (expiry, mismatch, TLS < 1.2) outranks it.
 - Report the **key exchange** and the **certificate chain** as two rows (reference.md §6a exception).
@@ -146,7 +149,8 @@ Example row (illustrative):
 1. **Offline, deterministic:** `bash kat/run_kat.sh` must print `KAT PASS`. It checks the scanner
    (every hygiene category fires on `kat/bad/`, none on `kat/good/`; no fixture secret is printed —
    quoted, unquoted, Bearer, URL password, JWT in `.env` — with the `.env` untracked and then tracked
-   in git; option-like and token-like `.env` values are never listed as hosts), replays recorded TLS
+   in git; `redact()` called directly on every shape in `kat/redact_cases.tsv`; option-like and
+   token-like `.env` values are never listed as hosts), replays recorded TLS
    handshakes (`kat/tls/`) through `probe_tls.sh` byte for byte (chain building incl. escaped
    subjects and cross-signs, PQ / PQ-CAPABLE / CLASSICAL / LEGACY-TLS / UNREACHABLE, STARTTLS, IP
    literal, resets, invalid targets), and that `probe_ssh.sh` refuses option-like targets. Add a

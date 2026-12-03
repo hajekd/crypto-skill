@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Known-answer tests — offline and deterministic. Exit 0 = pass. Run after editing the skill or scripts.
 #   1. scan_code.py: every hygiene category fires on bad/, none on good/, no fixture secret value is
-#      ever printed (quoted, unquoted, Bearer, URL password, JWT in .env), hosts are parsed safely.
+#      ever printed (quoted, unquoted, Bearer, URL password, JWT in .env), hosts are parsed safely;
+#      redact() is also called directly on every shape in redact_cases.tsv.
 #      Runs on temporary NON-git copies (env.fixture -> .env), then again with .env TRACKED in git.
 #   2. probe_tls.sh: replays recorded handshakes (tls/replay, trust store tls/store.pem) and must
 #      reproduce tls/expected.tsv byte for byte — chain building, verdicts, STARTTLS, IP, legacy TLS,
@@ -25,10 +26,28 @@ n=$(echo "$bad" | sed -n '/^## HARDCODED-SECRET /,/^$/p' | grep -c 'redacted')
 SECRETS='Q7mZ2pL9vR4sT8wK1nB6xY3c|AKIAIOSFODNN7EXAMPLE|Zr8kW2qN5tY7uJ3mX6pL|Hu4pV9sQ2wE7rT1y|Kd3nF8vB1xQ6zM9wR2tY|Jp5sL0aG4hD7cV2nB8mZ|Wq3rT6yU9iO2pA5sD8fG|eyJhbGciOiJIUzI1NiJ9|Nb6vC3xZ9mQ2wE5r|Pw7rT2yU9iO4pA1s|Hk2jL5mN8bV1cX4z|My5qL8wE2rT6yU0i|Os4dF7gH1jK3lZ9x|Bk7nM2vC5xZ8aS1dF4gH|sh0rt1A|correct horse 7'
 printf '%s\n%s\n' "$bad" "$good" | grep -qE "$SECRETS" && die "a fixture secret value was printed"
 envb=$(echo "$bad" | sed -n '/^## HOSTS FROM .env/,/^$/p')
-echo "$envb" | grep -q 'API_URL -> api.vendor-fixture.net$' || die ".env host API_URL not listed (or listed with credentials)"
+echo "$envb" | grep -q 'API_URL -> api.vendor-b.test$' || die ".env host API_URL not listed (or listed with credentials)"
 echo "$envb" | grep -qE 'SERVER_TOKEN|DEPLOY_HOST|-F\.ssh' && die ".env: a token or an option-like value was listed as a host"
-echo "$bad" | grep -q 'api.example-vendor.net:8443' || die "external host lost its port (:8443)"
+echo "$bad" | grep -q 'api.vendor-a.test:8443' || die "external host lost its port (:8443)"
 echo "$good" | grep -q '^## HARDCODED-SECRET ' && die "good/: untracked .env was scanned as code"
+# redact() directly, for every shape in redact_cases.tsv — a line no category prints is still covered.
+rout=$(python3 -I - "$S" "$D/redact_cases.tsv" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+import scan_code
+bad = 0
+for raw in open(sys.argv[2], encoding="utf-8"):
+    if not raw.strip() or raw.startswith("#"):
+        continue
+    secret, line = raw.rstrip("\n").split("\t", 1)
+    out = scan_code.redact(line)
+    if secret in out or "<redacted" not in out:
+        bad += 1
+        print("NOT REDACTED: " + line.replace(secret, "<the secret>"))
+print("redact cases failed: %d" % bad)
+PY
+)
+echo "$rout" | grep -q '^redact cases failed: 0$' || { die "redact() missed a shape:"; echo "$rout"; }
 # Same with the .env TRACKED in git (scan_code then reads it as code): values must still be hidden.
 if command -v git >/dev/null 2>&1; then
   ( cd "$W/bad" && git init -q && git add -A -f && git -c user.email=k@a.t -c user.name=kat commit -qm kat ) >/dev/null 2>&1
@@ -54,5 +73,5 @@ if command -v ssh >/dev/null 2>&1; then
   else [ "$(echo "$sout" | grep -c 'invalid target')" -eq 2 ] || die "probe_ssh.sh accepted an option-like target"; fi
 else skipped="$skipped ssh"; fi
 
-[ $fail = 0 ] && echo "KAT PASS (scanner: categories + no secret printed, untracked and tracked .env; probe_tls replay identical; probe_ssh refuses option-like targets)${skipped:+ — SKIPPED:$skipped}"
+[ $fail = 0 ] && echo "KAT PASS (scanner: categories + no secret printed + redact() on every shape, untracked and tracked .env; probe_tls replay identical; probe_ssh refuses option-like targets)${skipped:+ — SKIPPED:$skipped}"
 exit $fail

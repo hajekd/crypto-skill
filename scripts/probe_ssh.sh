@@ -13,14 +13,18 @@
 # No credentials are sent: PreferredAuthentications=none, BatchMode, throwaway known_hosts. Without
 # user@ the probe logs in as "probe", so your local login name is not disclosed to the probed host.
 # VERDICT: PQ (negotiated is PQ) | FIXABLE-CLIENT (server supports PQ, client config prevents it) |
-#          CLASSICAL-SERVER (server offers no PQ KEX) | UNREACHABLE.
+#          CLASSICAL-SERVER (server offers no PQ KEX) | INCOMPLETE (one of the two probes kept failing —
+#          no guess) | UNREACHABLE. Connection sharing, forwarding and LocalCommand are switched off so
+#          every probe performs a fresh key exchange and nothing runs locally or remotely.
 # Exit: 0 ok, 2 bad usage, 3 the local ssh knows no PQ KEX method (OpenSSH < 8.5 — cannot measure).
 set -u
 [ $# -ge 1 ] || { echo "usage: $0 [user@]host[:port] ..." >&2; exit 2; }
 if command -v timeout >/dev/null 2>&1; then to() { timeout "$@"; }
 elif command -v gtimeout >/dev/null 2>&1; then to() { gtimeout "$@"; }
-else to() { perl -e 'alarm shift; exec @ARGV' "$@"; }
+elif command -v perl >/dev/null 2>&1; then to() { perl -e 'alarm shift; exec @ARGV' "$@"; }
+else to() { shift; "$@"; }; echo "# warning: no timeout/gtimeout/perl — a hung server will hang this probe" >&2
 fi
+clean() { printf '%s' "$1" | LC_ALL=C tr -d '\000-\037\177'; }   # never echo control characters
 is_pq() { case "$1" in mlkem*|sntrup*) return 0 ;; *) return 1 ;; esac; }
 
 # The PQ methods THIS ssh supports — an unknown name makes ssh refuse the whole -o KexAlgorithms list.
@@ -44,29 +48,47 @@ for t in "$@"; do
     *:*)     host=${rest%:*}; port=${rest##*:} ;;
     *)       host=$rest ;;
   esac
-  # never let a target become an ssh option (-F, -o ProxyCommand=...)
-  case "$host$user$port" in -*|*[!A-Za-z0-9.:@_-]*) printf '%s\t-\t-\t-\tUNREACHABLE (invalid target)\n' "$t"; continue ;; esac
-  case "$host" in ""|-*) printf '%s\t-\t-\t-\tUNREACHABLE (invalid target)\n' "$t"; continue ;; esac
-  case "$port" in *[!0-9]*) printf '%s\t-\t-\t-\tUNREACHABLE (invalid port)\n' "$t"; continue ;; esac
+  # never let a target become an ssh option (-F, -o ProxyCommand=...): each part validated on its own
+  bad=""
+  case "$user" in -*|*[!A-Za-z0-9._-]*) bad=1 ;; esac
+  case "$host" in ""|-*|*[!A-Za-z0-9.:_-]*) bad=1 ;; esac
+  case "$port" in *[!0-9]*) bad=1 ;; esac
+  if [ -n "$bad" ]; then printf '%s\t-\t-\t-\tUNREACHABLE (invalid target)\n' "$(clean "$t")"; continue; fi
   args=(-l "${user:-probe}"); [ -n "$port" ] && args+=(-p "$port")
   common=(-vv -o BatchMode=yes -o PreferredAuthentications=none -o ConnectTimeout=8
-          -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no -o LogLevel=DEBUG2)
+          -o UserKnownHostsFile=/dev/null -o StrictHostKeyChecking=no -o LogLevel=DEBUG2
+          -o ControlMaster=no -o ControlPath=none -o ClearAllForwardings=yes -o ForwardAgent=no
+          -o ForwardX11=no -o PermitLocalCommand=no -o RequestTTY=no)
 
   client_first=$(ssh -G "${args[@]}" -- "$host" 2>/dev/null | tr -d '\r' | awk '/^kexalgorithms /{split($2,a,","); print a[1]}')
   # tail -1: with ProxyJump the jump host's KEX is logged first, the target's last
-  # ssh debug lines end in \r\n on a terminal-less run: strip CR or every comparison below fails
-  srv=$(to 15 ssh "${common[@]}" "${args[@]}" -o KexAlgorithms="$PQ" -- "$host" true 2>&1 | tr -d '\r')
-  server_pq=$(printf '%s\n' "$srv" | sed -n 's/.*kex: algorithm: //p' | tail -1)
-  if [ -z "$server_pq" ] || [ "$server_pq" = "(no match)" ]; then
-    if printf '%s\n' "$srv" | grep -q 'no matching key exchange\|kex: algorithm: (no match)'; then server_pq=none; else server_pq=unreachable; fi
-  fi
-  neg=$(to 15 ssh "${common[@]}" "${args[@]}" -- "$host" true 2>&1 | tr -d '\r' | sed -n 's/.*kex: algorithm: //p' | tail -1)
-  [ "$neg" = "(no match)" ] && neg=""
+  # ssh debug lines end in \r\n on a terminal-less run: strip CR or every comparison below fails.
+  # tail -1: with ProxyJump the jump host's KEX is logged first, the target's last.
+  probe_pq() {
+    local out v
+    out=$(to 15 ssh "${common[@]}" "${args[@]}" -o KexAlgorithms="$PQ" -- "$host" true 2>&1 | tr -d '\r')
+    v=$(printf '%s\n' "$out" | sed -n 's/.*kex: algorithm: //p' | tail -1)
+    if [ -z "$v" ] || [ "$v" = "(no match)" ]; then
+      if printf '%s\n' "$out" | grep -qE 'no matching key exchange|kex: algorithm: \(no match\)'; then v=none; else v=unreachable; fi
+    fi
+    printf '%s' "$v"
+  }
+  probe_neg() {
+    local v
+    v=$(to 15 ssh "${common[@]}" "${args[@]}" -- "$host" true 2>&1 | tr -d '\r' | sed -n 's/.*kex: algorithm: //p' | tail -1)
+    [ "$v" = "(no match)" ] && v=""
+    printf '%s' "$v"
+  }
+  server_pq=$(probe_pq); neg=$(probe_neg)
+  # one probe answered and the other did not: retry once each, then say INCOMPLETE rather than guess
+  [ "$server_pq" = unreachable ] && [ -n "$neg" ] && { sleep 1; server_pq=$(probe_pq); }
+  [ -z "$neg" ] && [ "$server_pq" != unreachable ] && { sleep 1; neg=$(probe_neg); }
 
   if [ "$server_pq" = unreachable ] && [ -z "$neg" ]; then verdict=UNREACHABLE
   elif is_pq "${neg:-x}"; then verdict=PQ
+  elif [ "$server_pq" = unreachable ] || [ -z "$neg" ]; then verdict=INCOMPLETE
   elif is_pq "$server_pq"; then verdict=FIXABLE-CLIENT
   else verdict=CLASSICAL-SERVER
   fi
-  printf '%s\t%s\t%s\t%s\t%s\n' "$t" "${client_first:--}" "$server_pq" "${neg:--}" "$verdict"
+  printf '%s\t%s\t%s\t%s\t%s\n' "$(clean "$t")" "${client_first:--}" "$server_pq" "${neg:--}" "$verdict"
 done

@@ -37,7 +37,8 @@ def row(client, lib, fn):
         kex, tls, verdict = "-", "-", "n/a (not installed)"
     except Exception as e:  # report, never hide: an error is a finding, not a pass
         kex, tls, verdict = "-", "-", f"ERROR {type(e).__name__}: {str(e)[:80]}"
-    print(f"{client}\t{lib}\t{kex}\t{tls}\t{verdict}")
+    clean = lambda x: "".join(ch if ch.isprintable() else " " for ch in str(x))[:120]   # one TSV row, always
+    print("\t".join(clean(x) for x in (client, lib, kex, tls, verdict)))
 
 
 def urllib_get():

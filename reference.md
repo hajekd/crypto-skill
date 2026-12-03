@@ -138,8 +138,10 @@ control both ends of (private PKI, pinning, mTLS) keeps its own 🟠 row. A labe
 "🔴 VULNERABLE · LOW" is normal for a public page whose data is worthless to a recorder.
 
 `probe_tls.sh` verdicts map as: PQ → 🟢; PQ-CAPABLE → 🔴 (a normal client gets the classical group);
-CLASSICAL → 🔴; LEGACY-TLS → ⛔; UNREACHABLE → ⚪. `probe_ssh.sh`: PQ → 🟢; FIXABLE-CLIENT and
-CLASSICAL-SERVER → 🔴; UNREACHABLE → ⚪.
+CLASSICAL → 🔴; LEGACY-TLS → ⛔; UNREACHABLE → ⚪ — and **any `CERT_VERIFY` other than `0 (ok)`
+overrides the row to ⛔ BROKEN NOW**, whatever the key exchange (a PQ handshake with an expired or
+mismatched certificate is broken today). `probe_ssh.sh`: PQ → 🟢; FIXABLE-CLIENT and
+CLASSICAL-SERVER → 🔴; INCOMPLETE and UNREACHABLE → ⚪.
 
 | Table label (verbatim) | Legend sentence under the table (verbatim) | Measured as (any of) |
 |---|---|---|

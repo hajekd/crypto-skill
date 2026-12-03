@@ -54,8 +54,8 @@ PATTERNS = [
     ("OWN-ASYM-KEY", "SIG/KEX",
      r"rsa\.generate_private_key|ec\.generate_private_key|RSA\.generate|ECC\.generate|"
      r"Ed25519PrivateKey|X25519PrivateKey|ssh-keygen|openssl (genrsa|genpkey|ecparam)|-newkey\s+(rsa|ec)|"
-     r"generateKeyPair(Sync)?\(|SecKeyCreateRandomKey|P256\.(Signing|KeyAgreement)|Curve25519\.|"
-     r"elliptic\.P256|rsa\.GenerateKey|ecdsa\.GenerateKey",
+     r"generateKeyPair(Sync)?\(|SecKeyCreateRandomKey|P(256|384|521)\.(Signing|KeyAgreement)|Curve25519\.|"
+     r"elliptic\.P(256|384|521)|rsa\.GenerateKey|ecdsa\.GenerateKey",
      "this project creates its own RSA/EC keys — it owns their migration"),
     ("SIG-TOKEN", "SIG",
      r"\b(RS256|RS384|RS512|ES256|ES384|ES512|PS256|EdDSA)\b|jwt\.(encode|decode)|jose|jwks|"
@@ -139,7 +139,7 @@ SECRET_UNQUOTED_RE = re.compile(
 # Credentials that are not assignments.
 CRED_INLINE_RE = re.compile(
     r"(?i)\b(?:bearer|basic)\s+([A-Za-z0-9._~+/=-]{16,})|authorization:\s*token\s+([A-Za-z0-9._~+/=-]{16,})|"
-    r"://[^/\s:@\"'$]+:([^@\s/\"']+)@")
+    r"://[^/\s:@\"'$]*:([^@\s/\"']+)@")      # user may be empty: redis://:pass@host
 SECRET_PREFIX_RE = re.compile(
     r"\b(sk-ant-[A-Za-z0-9_-]{20,}|sk-[A-Za-z0-9]{32,}|AKIA[0-9A-Z]{16}|gh[pousr]_[A-Za-z0-9]{36,}|"
     r"xox[abpr]-[A-Za-z0-9-]{10,}|AIza[0-9A-Za-z_-]{35}|eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}|"
@@ -199,10 +199,14 @@ def _merge(found):
 _DISPLAY_NAME = r"(?:" + _SECRET_NAME + r"|\w*key|\w*pass\w*|\w*pwd|\w*auth\w*)"
 DISPLAY_RES = [
     re.compile(r"(?i)\b" + _DISPLAY_NAME + r"[\"']?\s*[:=]\s*[bru]{0,2}[\"'](?P<v>[^\"']{4,})[\"']"),
-    re.compile(r"(?i)\b[\w-]*(?:api-?key|token|secret|auth[\w-]*|password|cookie)\s*:\s*(?P<v>[^\s\"',;]{6,})"),
-    re.compile(r"(?i)(?:^|\s)(?:-u|--user)\s+[^\s:]+:(?P<v>\S+)"),
+    re.compile(r"(?i)\b[\w-]*(?:api-?key|token|secret|auth[\w-]*|password|cookie)\s*:\s*"
+               r"(?:(?:bearer|basic|token|digest)\s+)?(?P<v>[^\s\"',;]{6,})"),
+    re.compile(r"(?i)\b(?:bearer|basic)\s+(?P<v>[A-Za-z0-9._~+/=-]{6,})"),     # any length, digits or not
+    re.compile(r"(?i)(?:^|\s)(?:-u\s*|--user[\s=]+)[^\s:\"']+:(?P<v>[^\s\"']+)"),
+    re.compile(r"(?i)--pass(?:word)?[\s=]+(?P<v>[^\s\"']+)"),
     re.compile(r"(?i)\bmysql\w*\b[^\n]*?\s-p(?P<v>\S+)"),
-    re.compile(r"(?i)\s-(?:k|pass(?:word)?|passin|passout)\s+(?:pass:|env:)?(?P<v>\S+)"),
+    re.compile(r"(?i)\bopenssl\b[^\n]*?\s-(?:k|pass|passin|passout)\s+(?:pass:|env:)?(?P<v>\S+)"),
+    re.compile(r"://[^/\s:@\"'$]*:(?P<v>[^@\s/\"']+)@"),
 ]
 
 
@@ -274,22 +278,24 @@ def kdf_weak(line):
     if "scrypt" in low:
         m = re.search(r"\b[nN]\s*=\s*" + _NUM, line)
         if m and _num(m.group(1)) is not None and _num(m.group(1)) < 2 ** 17:
-            why.append(f"scrypt N {_num(m.group(1))} < 2^17 (check the §3 alternatives)")
+            why.append(f"scrypt N {_num(m.group(1))} < 2^17 (reference.md §3 Password storage)")
     return why
 
 
-HOST_RE = re.compile(r"https://([a-zA-Z0-9-]+(?:\.[a-zA-Z0-9-]+)+(?::\d{1,5})?)")   # port kept for probe_tls.sh
+# user[:pass]@ is skipped (never taken for the host), labels start alphanumeric, port kept for probe_tls.sh
+HOST_RE = re.compile(r"(?i)https://(?:[^/\s@\"'<>]+@)?([a-zA-Z0-9][a-zA-Z0-9-]*(?:\.[a-zA-Z0-9][a-zA-Z0-9-]*)+(?::\d{1,5})?)")
 NOT_A_HOST = re.compile(r"(\.(png|jpg|svg|pdf|html?)(:\d+)?$)|^(example\.|.*\.example\.|localhost)|(\.local(:\d+)?$)")
 LOCK_PKGS = ["golang.org/x/crypto", "rustls", "ring", "openssl", "aws-lc-rs", "cryptography", "pyopenssl", "paramiko", "asyncssh", "authlib", "pyjwt", "python-jose", "joserfc",
              "google-auth", "rsa", "ecdsa", "pycryptodome", "pycryptodomex", "urllib3", "requests", "httpx",
              "aiohttp", "websockets", "certifi", "jsonwebtoken", "node-forge", "jose", "liboqs-python", "oqs"]
-ENV_HOST_RE = re.compile(r"^\s*([A-Z0-9_]*(HOST|URL|ENDPOINT|SERVER)[A-Z0-9_]*)\s*=\s*['\"]?([^'\"\s#]+)", re.I)
+ENV_HOST_RE = re.compile(r"^\s*(?:export\s+)?([A-Z0-9_]*(HOST|URL|ENDPOINT|SERVER)[A-Z0-9_]*)\s*=\s*['\"]?([^'\"\s#]+)", re.I)
 
 
 def tracked_files(root):
     try:
-        out = subprocess.run(["git", "-C", root, "ls-files"], capture_output=True, text=True, check=True).stdout
-        files = [f for f in out.splitlines() if f]
+        # -z: NUL-separated, unquoted — otherwise git quotes non-ASCII paths and they are silently skipped
+        out = subprocess.run(["git", "-C", root, "ls-files", "-z"], capture_output=True, check=True).stdout
+        files = [f for f in out.decode("utf-8", "surrogateescape").split("\0") if f]
         if files:
             return files, "git ls-files"
     except Exception:
@@ -299,7 +305,8 @@ def tracked_files(root):
         dirs[:] = [x for x in dirs if x not in SKIP_DIRS]
         # .env files are secrets: outside git they are read only by env_hosts() (names), never scanned as code
         files += [os.path.relpath(os.path.join(d, n), root) for n in names
-                  if not (n.startswith(".env") and not n.endswith(".example"))]
+                  if not (n.startswith(".env") and not n.endswith(".example"))
+                  and not os.path.islink(os.path.join(d, n))]
     return files, "filesystem walk"
 
 
@@ -332,7 +339,7 @@ def env_hosts(root):
         if os.path.relpath(d, root).count(os.sep) >= 4:
             dirs[:] = []
         for name in sorted(names):
-            if not name.startswith(".env") or name.endswith(".example"):
+            if not name.startswith(".env") or name.endswith(".example") or os.path.islink(os.path.join(d, name)):
                 continue
             rel = os.path.relpath(os.path.join(d, name), root)
             try:
@@ -341,7 +348,7 @@ def env_hosts(root):
                     if not m or _SECRET_VAR_RE.search(m.group(1)):
                         continue
                     val = m.group(3)
-                    host = re.sub(r"^[a-z]+://", "", val).split("/")[0]
+                    host = re.sub(r"^[A-Za-z][A-Za-z0-9+.-]*://", "", val).split("/")[0]   # postgresql+asyncpg://, HTTPS://
                     host = host.split("@")[-1]          # drop user:password@ — never printed
                     if plausible_host(host):
                         found.append((rel, m.group(1), host))  # the variable NAME and the host only
@@ -383,7 +390,8 @@ def main():
     a = ap.parse_args()
     root = os.path.abspath(a.root)
     files, how = tracked_files(root)
-    files = [f for f in files if os.path.isfile(os.path.join(root, f))]
+    # never follow a symlink: it may point outside the project (~/.ssh, /etc)
+    files = [f for f in files if os.path.isfile(os.path.join(root, f)) and not os.path.islink(os.path.join(root, f))]
     compiled = [(c, t, re.compile(rx, re.M), n) for c, t, rx, n in PATTERNS]
     ctx_compiled = [(c, re.compile(rx), re.compile(cx) if cx else None, re.compile(ex) if ex else None)
                     for c, _, rx, cx, ex, _ in CONTEXT_PATTERNS]

@@ -64,9 +64,12 @@ read `SKILL.md` and run the scripts in `scripts/` yourself.
 bash kat/run_kat.sh
 ```
 
-Offline and deterministic: scanner fixtures (including secrets that must never be printed), recorded
-TLS handshakes replayed through `probe_tls.sh` and compared byte for byte with `kat/tls/expected.tsv`,
-and option-injection attempts against `probe_ssh.sh`.
+Offline and deterministic: scanner fixtures (including secrets that must never be printed, and a
+direct check of the redaction on every credential shape in `kat/redact_cases.tsv`), recorded TLS
+handshakes replayed through `probe_tls.sh` and compared byte for byte with `kat/tls/expected.tsv`,
+and option-injection attempts against `probe_ssh.sh`. CI runs them on Linux and macOS
+(`.github/workflows/kat.yml`); on a Linux runner whose OpenSSL is older than 3.5 the TLS replay is
+reported as skipped.
 
 ## License
 

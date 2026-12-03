@@ -78,7 +78,7 @@ else
     [ -r "$c" ] && { CAFILE=$c; break; }
   done
 fi
-[ -n "$CAFILE" ] && [ -r "$CAFILE" ] || { echo "ERROR: no readable trust store (set CAFILE=/path/to/bundle.pem)" >&2; exit 3; }
+[ -n "$CAFILE" ] && [ -f "$CAFILE" ] && [ -r "$CAFILE" ] || { echo "ERROR: no readable trust store file (set CAFILE=/path/to/bundle.pem)" >&2; exit 3; }
 
 # certrow FILE -> subject_hash, issuer_hash, SKI, AKI, KEY, notAfter, display name (TAB-separated)
 certrow() {
@@ -89,7 +89,8 @@ certrow() {
     NR == 2 { ih = $0; next }
     /^notAfter=/ { na = substr($0, 10, 10); next }
     /X509v3 Subject Key Identifier:/   && ski == "" { getline; gsub(/[ \t]|keyid:/, ""); ski = $0; next }
-    /X509v3 Authority Key Identifier:/ && aki == "" { getline; gsub(/[ \t]|keyid:/, ""); aki = $0; next }
+    /X509v3 Authority Key Identifier:/ && aki == "" { getline; gsub(/[ \t]|keyid:/, "")
+                                                      aki = ($0 ~ /^[0-9A-Fa-f:]+$/) ? $0 : ""; next }   # DirName/serial-only AKI = no key id
     /^subject=/ { insub = 1; next }
     insub && /^    / { if ($1 == "commonName" && cn == "") { sub(/^ *commonName *= */, ""); cn = $0 }
                        else if ($1 == "organizationName" && org == "") { sub(/^ *organizationName *= */, ""); org = $0 }
@@ -122,10 +123,11 @@ split_pem() {
 
 # Store index, cached per bundle content + openssl version (building it costs ~1 s for ~180 roots).
 # The cache lives in a private per-user directory (never a shared /tmp name another user could plant).
-ck=$( { "$O" version; cat "$CAFILE"; } | cksum | awk '{print $1 "-" $2}')
-CD="${XDG_CACHE_HOME:-$HOME/.cache}/probe_tls"
+CACHE_FORMAT=2   # bump whenever certrow() output changes, so stale cached rows are never reused
+ck=$( { echo "format $CACHE_FORMAT"; "$O" version; cat "$CAFILE"; } | cksum | awk '{print $1 "-" $2}')
+CD=""; if [ -n "${XDG_CACHE_HOME:-}" ]; then CD="$XDG_CACHE_HOME/probe_tls"; elif [ -n "${HOME:-}" ]; then CD="$HOME/.cache/probe_tls"; fi
 STORE="$T/store.tsv"
-if mkdir -p -m 700 "$CD" 2>/dev/null && [ -O "$CD" ] && [ ! -L "$CD" ]; then
+if [ -n "$CD" ] && mkdir -p -m 700 "$CD" 2>/dev/null && [ -O "$CD" ] && [ ! -L "$CD" ]; then
   chmod 700 "$CD" 2>/dev/null
   if [ -s "$CD/store.$ck.tsv" ] && [ -O "$CD/store.$ck.tsv" ] && [ ! -L "$CD/store.$ck.tsv" ]; then STORE="$CD/store.$ck.tsv"; fi
 fi
@@ -133,7 +135,7 @@ if [ "$STORE" = "$T/store.tsv" ]; then
   n=$(split_pem "$CAFILE" "$T/ca")
   i=1; : > "$T/store.tsv"
   while [ "$i" -le "$n" ]; do certrow "$T/ca.$i.pem" >> "$T/store.tsv"; i=$((i + 1)); done
-  if [ -O "$CD" ] && tmpc=$(mktemp "$CD/store.XXXXXX" 2>/dev/null); then
+  if [ -n "$CD" ] && [ -O "$CD" ] && tmpc=$(mktemp "$CD/store.XXXXXX" 2>/dev/null); then
     cp "$T/store.tsv" "$tmpc" && mv -f "$tmpc" "$CD/store.$ck.tsv"
   fi
 fi
@@ -145,7 +147,8 @@ find_issuer() {
     $1 == ih && ($1 "/" $3) != me { if (aki != "-" && $3 == aki) { print; f = 1; exit } if (x == "") x = $0 }
     END { if (!f && x != "") print x }' "$4"
 }
-invalid() { printf '%s\t-\t-\t-\t-\t-\t%s\t-\t-\t-\tUNREACHABLE\n' "$1" "$2"; }
+clean() { printf '%s' "$1" | LC_ALL=C tr -d '\000-\037\177'; }   # never echo control characters
+invalid() { printf '%s\t-\t-\t-\t-\t-\t%s\t-\t-\t-\tUNREACHABLE\n' "$(clean "$1")" "$2"; }
 
 printf 'TARGET\tPQ_OFFER\tDEFAULT_PROTO\tDEFAULT_GROUP\tCERT_SIG\tCERT_KEY\tCERT_VERIFY\tNOT_AFTER\tCHAIN\tCHAIN_PQ\tVERDICT\n'
 
@@ -268,6 +271,7 @@ for raw in "$@"; do
     vr="no certificate received (connection error)"   # a reset prints "0 (ok)" with NO certificate
   fi
 
+  case "$proto" in SSLv*|TLSv1|TLSv1.1) legacy=1 ;; esac   # a local config that allows old TLS by default
   if [ -n "$legacy" ]; then verdict=LEGACY-TLS
   elif has_cert "$def_out"; then
     case "$group" in *MLKEM*) verdict=PQ ;; *) if [ "$pq" != none ]; then verdict=PQ-CAPABLE; else verdict=CLASSICAL; fi ;; esac
