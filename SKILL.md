@@ -1,13 +1,15 @@
 ---
 name: crypto
-description: Post-quantum (and "post-AI") cryptography audit — what in a project, website or SSH host still relies on RSA or elliptic-curve cryptography, who must fix it, and what to change now. Two modes, both MEASURED rather than inferred from versions: (A) audit a code base — inventory of every key exchange, signature, symmetric cipher and hash use, the TLS key exchange each HTTP client of the project actually negotiates, every external host the code calls, SSH deploy targets; (B) check one website or SSH server — does the handshake negotiate a post-quantum group (X25519MLKEM768 / mlkem768x25519), TLS version, the whole certificate chain (leaf, intermediates, trust anchor — key type, size and expiry of each), validity and expiry. Use when the user says "/crypto", "is this post-quantum safe", "is the connection to <site> secure", "post-quantum", "PQC", "quantum-safe", "is RSA/ECC vulnerable", "ML-KEM", "check TLS/SSH". Audits and recommends only; never changes code or configuration without an explicit yes.
+description: Post-quantum (and "post-AI") cryptography audit — what in a project, website or SSH host still relies on RSA or elliptic-curve cryptography, who must fix it, and what to change now. Two modes, both MEASURED rather than inferred from versions: (A) audit a code base — inventory of every key exchange, signature, symmetric cipher and hash use, the TLS key exchange each HTTP client of the project actually negotiates, every external host the code calls, SSH deploy targets; (B) check one website or SSH server — does the handshake negotiate a post-quantum group (X25519MLKEM768 / mlkem768x25519), TLS version, the whole certificate chain (leaf, intermediates, trust anchor — key type, size and expiry of each), validity and expiry. Use when the user says "/crypto", "is this post-quantum safe", "is the connection to <site> secure", "post-quantum", "PQC", "quantum-safe", "is RSA/ECC vulnerable", "ML-KEM", "check TLS/SSH" — or the same in another language (e.g. Czech "je to post-kvantově bezpečné", "zkontroluj TLS/SSH"). Audits and recommends only; never changes code or configuration without an explicit yes.
 argument-hint: '<project path | https://site | host[:port] | user@sshhost>  (omit = the current project)'
 ---
 
 # /crypto — post-quantum cryptography audit
 
 Knowledge (dated, cited, with fixed severity rules) lives in **`reference.md` next to this file — read it
-first, every time.** Deterministic probes live in `scripts/`. **The report is in English** — it may be forwarded to a
+first, every time.** Then, if **`~/.config/crypto-skill/local.md`** exists (or the file named by
+`$CRYPTO_SKILL_LOCAL`), read it too: the user's own context and private known-answer tests. It lives
+outside this repository on purpose and never overrides `reference.md`. Deterministic probes live in `scripts/`. **The report is in English** — it may be forwarded to a
 vendor as is; talk to the user around it in the user's own language.
 
 Rules that make this skill trustworthy:
