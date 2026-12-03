@@ -66,16 +66,16 @@ No ALPN negotiated
 SSL-Session:
     Protocol  : TLSv1.2
     Cipher    : DHE-RSA-AES128-GCM-SHA256
-    Session-ID: 91BAFB840D28B25A6D0B4BEBEEE8C88A537EFF51B866737EAD86DAA9C04D397C
+    Session-ID: 5EB2A59E9ACBBFAB3081BC5F310A6EEE0037CD3A50DAD5773A43E98C209F6E71
     Session-ID-ctx: 
-    Master-Key: 1A686728BA8527BA85A5604C67899EC8C2A88DA7C390F55617FF13F23E4F399B5397455FE87237C1EE22985AACF99DD8
+    Master-Key: 4C605FF63703CD65E4A6EE680477648A200F394C129A9D3485B24C938A2091FB2878553F2E57CCC6EDC24DAF3F0D4C14
     PSK identity: None
     PSK identity hint: None
     SRP username: None
     TLS session ticket lifetime hint: 300 (seconds)
     TLS session ticket:
 
-    Start Time: 1796297851
+    Start Time: 1796300449
     Timeout   : 7200 (sec)
     Verify return code: 19 (self-signed certificate in certificate chain)
     Extended master secret: no

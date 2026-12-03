@@ -7,8 +7,10 @@
 #                 completes the handshake (it supports PQ key exchange) or refuses. One retry on a reset.
 #   2. Default:   a normal handshake with OpenSSL's default groups — what an up-to-date client gets:
 #                 protocol, negotiated group, leaf certificate. Up to three attempts on resets.
-#   3. Legacy:    only if 2 failed with a protocol-version error — TLS 1.1 / 1.0 at security level 0,
-#                 so a server stuck below TLS 1.2 reads as LEGACY-TLS (broken today), not UNREACHABLE.
+#   3. Legacy:    ALWAYS — TLS 1.0 and TLS 1.1 at security level 0 (column LEGACY_ACCEPTED). A server
+#                 that still accepts them next to TLS 1.2/1.3 is broken today for any client that can be
+#                 pushed down to them. If 2 failed with a protocol-version error and a legacy handshake
+#                 works, the server is stuck below TLS 1.2: VERDICT LEGACY-TLS, not UNREACHABLE.
 #   4. Hygiene:   chain + hostname (or IP) verification against the trust store, certificate expiry.
 #   5. Chain:     the certification path leaf < intermediates < trust anchor, built by subject/issuer
 #                 HASH and key identifiers (not by printed names, which OpenSSL escapes inconsistently),
@@ -29,6 +31,9 @@
 #            the server sent; "< ?(issuer not found)" an incomplete path (server omitted a certificate).
 #            Names come from the remote certificate: control characters are stripped, treat as data.
 #   CHAIN_PQ no (every key classical) | partial | yes (every key post-quantum) | -
+#   LEGACY_ACCEPTED  no | TLSv1.0 | TLSv1.1 | TLSv1.0,TLSv1.1 — protocols below 1.2 the server accepts;
+#            a legacy reset counts as "refused" only if a modern handshake right after it succeeds
+#            (control); otherwise "(… unmeasured)" — never a silent "no"; "-" = unreachable
 #
 # STARTTLS is used automatically on ports 25/587 (smtp), 143 (imap), 110 (pop3), 21 (ftp),
 # 5222 (xmpp), 389 (ldap), 5432 (postgres), 3306 (mysql); override with STARTTLS=<proto> or STARTTLS=none.
@@ -148,9 +153,9 @@ find_issuer() {
     END { if (!f && x != "") print x }' "$4"
 }
 clean() { printf '%s' "$1" | LC_ALL=C tr -d '\000-\037\177'; }   # never echo control characters
-invalid() { printf '%s\t-\t-\t-\t-\t-\t%s\t-\t-\t-\tUNREACHABLE\n' "$(clean "$1")" "$2"; }
+invalid() { printf '%s\t-\t-\t-\t-\t-\t%s\t-\t-\t-\t-\tUNREACHABLE\n' "$(clean "$1")" "$2"; }
 
-printf 'TARGET\tPQ_OFFER\tDEFAULT_PROTO\tDEFAULT_GROUP\tCERT_SIG\tCERT_KEY\tCERT_VERIFY\tNOT_AFTER\tCHAIN\tCHAIN_PQ\tVERDICT\n'
+printf 'TARGET\tPQ_OFFER\tDEFAULT_PROTO\tDEFAULT_GROUP\tCERT_SIG\tCERT_KEY\tCERT_VERIFY\tNOT_AFTER\tCHAIN\tCHAIN_PQ\tLEGACY_ACCEPTED\tVERDICT\n'
 
 for raw in "$@"; do
   # ---------- target ----------
@@ -197,10 +202,9 @@ for raw in "$@"; do
     *) [ -z "$REPLAY" ] && sleep 1; pq_out=$(sc pq2 -groups "$PQ_GROUPS") ;; esac
   pq=$(printf '%s\n' "$pq_out" | sed -n 's/^Negotiated TLS1.3 group: //p' | head -1); [ -n "$pq" ] || pq=none
 
-  # ---------- 2. default handshake (+ one retry), 3. legacy protocols ----------
-  # Resets are common on rate-limited hosts (observed 2026-12-03: ~1 in 2 on badssl.com), so up to
-  # three attempts; legacy protocols are tried ONLY when the server refused the protocol version —
-  # a reset must never read as LEGACY-TLS.
+  # ---------- 2. default handshake (up to three attempts) ----------
+  # Resets are common on rate-limited hosts (observed 2026-12-03: ~1 in 2 on badssl.com).
+  REFUSED='unsupported protocol|protocol version|wrong version number|no protocols available|alert|handshake failure'
   legacy=""
   def_out=$(sc def -showcerts)
   for kind in def2 def3; do
@@ -208,11 +212,37 @@ for raw in "$@"; do
     case "$def_out" in *"unsupported protocol"*|*"protocol version"*|*"wrong version number"*|*"no protocols available"*) break ;; esac
     [ -z "$REPLAY" ] && sleep 2; def_out=$(sc "$kind" -showcerts)
   done
-  if ! has_cert "$def_out" && printf '%s' "$def_out" | grep -qE 'unsupported protocol|protocol version|wrong version number|no protocols available'; then
-    for v in tls1_1 tls1; do
+
+  # ---------- 3. legacy protocols, always: accepted / refused / unmeasured (a reset is never "no") ----------
+  leg_acc=""; leg_unk=""; leg_out=""
+  if has_cert "$def_out" || printf '%s' "$def_out" | grep -qE "$REFUSED"; then
+    ctrl=(); has_cert "$def_out" && ctrl=(-showcerts)
+    for v in tls1_1 tls1; do          # 1.1 first: on a 1.1-only server it is the control for 1.0
+      [ "$v" = tls1 ] && name=TLSv1.0 || name=TLSv1.1
       l_out=$(sc "$v" -showcerts -"$v" -cipher 'ALL:@SECLEVEL=0')
-      if has_cert "$l_out"; then def_out=$l_out; legacy=1; break; fi
+      if ! has_cert "$l_out" && ! printf '%s' "$l_out" | grep -qE "$REFUSED"; then
+        [ -z "$REPLAY" ] && sleep 1; l_out=$(sc "${v}r" -showcerts -"$v" -cipher 'ALL:@SECLEVEL=0')
+      fi
+      if has_cert "$l_out"; then
+        leg_acc="${leg_acc:+$leg_acc,}$name"; [ -z "$leg_out" ] && leg_out=$l_out
+        [ ${#ctrl[@]} -eq 0 ] && ctrl=(-showcerts -"$v" -cipher 'ALL:@SECLEVEL=0')
+      elif ! printf '%s' "$l_out" | grep -qE "$REFUSED"; then
+        # Many servers refuse an old protocol by resetting the connection. Control experiment: a modern
+        # handshake right after. It works -> the reset was a refusal ("no"); it fails too -> unmeasured.
+        # The control repeats a handshake that already worked in this run (modern, else TLS 1.1).
+        if [ ${#ctrl[@]} -gt 0 ]; then c_out=$(sc "${v}c" "${ctrl[@]}"); else c_out=""; fi
+        has_cert "$c_out" || leg_unk="${leg_unk:+$leg_unk,}$name"
+      fi
     done
+    leg_acc=$(printf '%s' "$leg_acc" | tr ',' '\n' | sort | paste -sd, -); leg_unk=$(printf '%s' "$leg_unk" | tr ',' '\n' | sort | paste -sd, -)
+    legacy_accepted=${leg_acc:-no}
+    [ -n "$leg_unk" ] && legacy_accepted="$legacy_accepted ($leg_unk unmeasured)"
+  else
+    legacy_accepted="-"
+  fi
+  # Stuck below TLS 1.2: the modern handshake was REFUSED (not reset) and a legacy one worked.
+  if ! has_cert "$def_out" && [ -n "$leg_out" ] && printf '%s' "$def_out" | grep -qE 'unsupported protocol|protocol version|wrong version number|no protocols available'; then
+    def_out=$leg_out; legacy=1
   fi
 
   proto="-"; group="-"; csig="-"; ckey="-"; nafter="-"; chain="-"; chain_pq="-"
@@ -278,5 +308,5 @@ for raw in "$@"; do
   elif [ "$pq" != none ]; then verdict=PQ-CAPABLE; vr="default handshake failed after retries; PQ-only handshake worked"
   else verdict=UNREACHABLE
   fi
-  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$label" "$pq" "${proto:--}" "${group:--}" "${csig:--}" "${ckey:--}" "${vr:--}" "${nafter:--}" "$chain" "$chain_pq" "$verdict"
+  printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$label" "$pq" "${proto:--}" "${group:--}" "${csig:--}" "${ckey:--}" "${vr:--}" "${nafter:--}" "$chain" "$chain_pq" "$legacy_accepted" "$verdict"
 done

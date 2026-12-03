@@ -89,14 +89,17 @@ Run from anywhere; `S=<the directory containing this SKILL.md>/scripts` (e.g.
   received" = connection error, never a pass), `NOT_AFTER`, `CHAIN` (the verified path
   `leaf:KEY(expiry) < intermediate:KEY(expiry) < root:KEY(expiry,store)` — the trust anchor comes from
   the trust store; `?(issuer not found)` = the server omits an intermediate; `self-signed, not in
-  store` = an untrusted root), `CHAIN_PQ` (`no` = every key classical), `VERDICT` (judges the key
+  store` = an untrusted root), `CHAIN_PQ` (`no` = every key classical), `LEGACY_ACCEPTED` (TLS 1.0/1.1
+  the server still accepts next to modern TLS — always probed; a reset counts as refused only when a
+  handshake that already worked succeeds right after it, else `unmeasured`), `VERDICT` (judges the key
   exchange a normal client gets: PQ | PQ-CAPABLE = supports PQ but picks classical by default, so 🔴 |
   CLASSICAL | LEGACY-TLS = only TLS 1.0/1.1, ⛔ | UNREACHABLE; mapping in reference.md §6a). Resets
   are retried (three attempts); a persistent failure stays UNREACHABLE — rerun later rather than guess.
   Optionally `curl -sI https://host` (any curl) for HSTS / redirect from http.
 - SSH host: `$S/probe_ssh.sh [user@]host[:port]` → `CLIENT_FIRST`, `SERVER_PQ`, `NEGOTIATED`,
   `VERDICT` (PQ | FIXABLE-CLIENT | CLASSICAL-SERVER | INCOMPLETE | UNREACHABLE). Sends no credentials.
-- A `CERT_VERIFY` other than `0 (ok)` makes the row ⛔ BROKEN NOW even when VERDICT is PQ.
+- A `CERT_VERIFY` other than `0 (ok)`, or any `LEGACY_ACCEPTED` other than `no`, makes the row
+  ⛔ BROKEN NOW even when VERDICT is PQ.
 - Explain what the verdict means for THIS host: what travels over it (login? API key? public
   page?), who can fix it, and whether a classical problem (expiry, mismatch, TLS < 1.2) outranks it.
 - Report the **key exchange** and the **certificate chain** as two rows (reference.md §6a exception).
@@ -154,8 +157,8 @@ Example row (illustrative):
    in git; `redact()` called directly on every shape in `kat/redact_cases.tsv`; option-like and
    token-like `.env` values are never listed as hosts), replays recorded TLS
    handshakes (`kat/tls/`) through `probe_tls.sh` byte for byte (chain building incl. escaped
-   subjects and cross-signs, PQ / PQ-CAPABLE / CLASSICAL / LEGACY-TLS / UNREACHABLE, STARTTLS, IP
-   literal, resets, invalid targets), and that `probe_ssh.sh` refuses option-like targets. Add a
+   subjects and cross-signs, PQ / PQ-CAPABLE / CLASSICAL / LEGACY-TLS / UNREACHABLE, legacy TLS
+   accepted next to modern TLS, STARTTLS, IP literal, resets, invalid targets), and that `probe_ssh.sh` refuses option-like targets. Add a
    fixture for every new pattern and every false positive fixed; re-record a TLS fixture with
    `PROBE_TLS_RECORD=<dir>` and regenerate `kat/tls/expected.tsv` only after checking it by hand.
 2. **Mode A** on a project of your own that you have audited once (write its expected results here

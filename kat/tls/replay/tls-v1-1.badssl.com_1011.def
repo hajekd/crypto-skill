@@ -1,4 +1,4 @@
-write:errno=54
+807F96FC01000000:error:0A000102:SSL routines:ssl_choose_client_version:unsupported protocol:ssl/statem/statem_lib.c:2516:
 CONNECTED(00000005)
 ---
 no peer certificate available
@@ -6,7 +6,7 @@ no peer certificate available
 No client certificate CA names sent
 Negotiated TLS1.3 group NID: 0
 ---
-SSL handshake has read 0 bytes and written 1590 bytes
+SSL handshake has read 70 bytes and written 1589 bytes
 Verification: OK
 ---
 New, (NONE), Cipher is (NONE)

@@ -5,7 +5,8 @@
 #      redact() is also called directly on every shape in redact_cases.tsv.
 #      Runs on temporary NON-git copies (env.fixture -> .env), then again with .env TRACKED in git.
 #   2. probe_tls.sh: replays recorded handshakes (tls/replay, trust store tls/store.pem) and must
-#      reproduce tls/expected.tsv byte for byte — chain building, verdicts, STARTTLS, IP, legacy TLS,
+#      reproduce tls/expected.tsv byte for byte — chain building, verdicts, STARTTLS, IP, legacy TLS
+#      (stuck below 1.2, and accepted next to 1.2/1.3 — LEGACY_ACCEPTED, resets classified by a control),
 #      resets, PQ-capable-but-classical-by-default, invalid targets.
 #   3. probe_ssh.sh: targets that look like options are refused without connecting.
 set -u
@@ -59,7 +60,7 @@ else skipped="$skipped git"; fi
 # ---------- 2. probe_tls.sh replay ----------
 if out=$(PROBE_TLS_REPLAY="$D/tls/replay" CAFILE="$D/tls/store.pem" "$S/probe_tls.sh" \
       www.pse.cz https://www.actalis.com/en api.anthropic.com github.com incomplete-chain.badssl.com \
-      untrusted-root.badssl.com self-signed.badssl.com expired.badssl.com tls-v1-0.badssl.com:1010 \
+      untrusted-root.badssl.com self-signed.badssl.com expired.badssl.com tls-v1-0.badssl.com:1010 tls-v1-1.badssl.com:1011 \
       smtp.gmail.com:587 1.1.1.1 pqcap.test reset.test pqretry.test -F/etc/x 2>/dev/null); then
   printf '%s\n' "$out" | diff "$D/tls/expected.tsv" - > "$W/tls.diff" || { die "probe_tls.sh replay differs from tls/expected.tsv:"; cat "$W/tls.diff"; }
 else

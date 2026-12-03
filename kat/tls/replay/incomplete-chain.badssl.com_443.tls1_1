@@ -48,33 +48,33 @@ subject=CN=*.badssl.com
 issuer=C=US, O=Let's Encrypt, CN=YR2
 ---
 No client certificate CA names sent
-Peer signing digest: SHA512
-Peer signature type: rsa_pkcs1_sha512
+Peer signing digest: MD5-SHA1
+Peer signature type: rsa_pkcs1_md5_sha1
 Peer Temp Key: ECDH, prime256v1, 256 bits
 ---
-SSL handshake has read 2001 bytes and written 1716 bytes
+SSL handshake has read 2023 bytes and written 323 bytes
 Verification error: unable to verify the first certificate
 ---
-New, TLSv1.2, Cipher is ECDHE-RSA-AES128-GCM-SHA256
-Protocol: TLSv1.2
+New, TLSv1.0, Cipher is ECDHE-RSA-AES128-SHA
+Protocol: TLSv1.1
 Server public key is 2048 bit
 Secure Renegotiation IS supported
 Compression: NONE
 Expansion: NONE
 No ALPN negotiated
 SSL-Session:
-    Protocol  : TLSv1.2
-    Cipher    : ECDHE-RSA-AES128-GCM-SHA256
-    Session-ID: 62D476EC6E033C647E67740721477517F1CDD171EF7E8330294AA435C3740306
+    Protocol  : TLSv1.1
+    Cipher    : ECDHE-RSA-AES128-SHA
+    Session-ID: E3DFA25750EA8851F529CA157C7B43372DFAF740B8938FC95C8843719CB288BD
     Session-ID-ctx: 
-    Master-Key: D9226011468F030C2C434ABFE066BC6B093CE9F05D6FAB50A952B1404B141A5EFF601E9C7159CDD80C900B46F442158D
+    Master-Key: 31DF32DEF9A0B4C823D2F1AFEB59EDEC1EF5377C86287908E0173FFEFF351DF30DF5E6C32730FC8E8DED5AB47E6F7F5A
     PSK identity: None
     PSK identity hint: None
     SRP username: None
     TLS session ticket lifetime hint: 300 (seconds)
     TLS session ticket:
 
-    Start Time: 1796297850
+    Start Time: 1796300436
     Timeout   : 7200 (sec)
     Verify return code: 21 (unable to verify the first certificate)
     Extended master secret: no
